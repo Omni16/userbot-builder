@@ -1,0 +1,271 @@
+name: Native Userbot Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Private source repository ref
+        required: true
+        default: main
+        type: string
+      build_type:
+        description: CMake build type
+        required: true
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
+      compiler:
+        description: C++ compiler
+        required: true
+        default: gcc
+        type: choice
+        options:
+          - gcc
+          - clang
+      sanitizer:
+        description: Sanitizer profile
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - undefined
+          - address
+          - all
+      create_release:
+        description: Create a GitHub Release from the tested artifact
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: Release tag when create_release is true
+        required: false
+        default: native-latest
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: native-userbot-builder-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  build:
+    name: Build and test private userbot source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout public builder
+        uses: actions/checkout@v4
+
+      - name: Check free disk space
+        id: diskcheck
+        run: |
+          set -euo pipefail
+          free_gb=$(df -BG / | awk 'NR == 2 {gsub("G", "", $4); print $4}')
+          printf 'Free disk space: %sGB\n' "$free_gb"
+          if (( free_gb < 20 )); then
+            echo 'need_cleanup=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'need_cleanup=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Maximize build disk space
+        if: steps.diskcheck.outputs.need_cleanup == 'true'
+        uses: AdityaGarg8/remove-unwanted-software@v5
+        with:
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+          remove-large-packages: 'true'
+          remove-cached-tools: 'true'
+
+      - name: Install build environment
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake ninja-build ccache openssh-client
+
+      - name: Configure private source access
+        env:
+          PRIVATE_REPO_KEY: ${{ secrets.PRIVATE_REPO_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$PRIVATE_REPO_KEY" || {
+            echo 'PRIVATE_REPO_KEY repository secret is required' >&2
+            exit 1
+          }
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s' "$PRIVATE_REPO_KEY" | base64 --decode > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat > "$HOME/.ssh/config" <<'EOF'
+          Host github.com
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/id_ed25519
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          ssh-keygen -y -f "$HOME/.ssh/id_ed25519" > /dev/null
+
+      - name: Clone private source
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/source-userbot-news"
+          git clone --depth=1 --branch "$SOURCE_REF" \
+            git@github.com:Omni16/source-userbot-news.git "$source_dir"
+          printf 'SOURCE_DIR=%s\n' "$source_dir" >> "$GITHUB_ENV"
+          printf 'SOURCE_COMMIT=%s\n' "$(git -C "$source_dir" rev-parse HEAD)" >> "$GITHUB_ENV"
+          git -C "$source_dir" status --short
+
+      - name: Resolve build profile
+        id: profile
+        env:
+          BUILD_TYPE_INPUT: ${{ inputs.build_type }}
+          COMPILER_INPUT: ${{ inputs.compiler }}
+          SANITIZER_INPUT: ${{ inputs.sanitizer }}
+        run: |
+          set -euo pipefail
+          case "$COMPILER_INPUT" in
+            gcc) cxx_compiler=g++ ;;
+            clang) cxx_compiler=clang++ ;;
+            *) echo "Unsupported compiler: $COMPILER_INPUT" >&2; exit 1 ;;
+          esac
+          if [[ "$SANITIZER_INPUT" == none ]]; then
+            enable_sanitizers=OFF
+          else
+            enable_sanitizers=ON
+          fi
+          {
+            printf 'build_type=%s\n' "$BUILD_TYPE_INPUT"
+            printf 'compiler=%s\n' "$COMPILER_INPUT"
+            printf 'cxx_compiler=%s\n' "$cxx_compiler"
+            printf 'sanitizer=%s\n' "$SANITIZER_INPUT"
+            printf 'enable_sanitizers=%s\n' "$enable_sanitizers"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure private source
+        env:
+          BUILD_TYPE: ${{ steps.profile.outputs.build_type }}
+          CXX_COMPILER: ${{ steps.profile.outputs.cxx_compiler }}
+          ENABLE_SANITIZERS: ${{ steps.profile.outputs.enable_sanitizers }}
+          SANITIZER: ${{ steps.profile.outputs.sanitizer }}
+        run: |
+          set -euo pipefail
+          cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+            -DCMAKE_CXX_COMPILER="$CXX_COMPILER" \
+            -DENABLE_SANITIZERS="$ENABLE_SANITIZERS" \
+            -DSANITIZER="$SANITIZER" \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_FLAGS=-Werror
+
+      - name: Build private source
+        run: cmake --build "$SOURCE_DIR/build" --parallel "$(nproc)"
+
+      - name: Test private source on the same runner
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1
+        run: |
+          set -euo pipefail
+          timeout 120s ctest --test-dir "$SOURCE_DIR/build" \
+            --output-on-failure \
+            --no-tests=error \
+            --parallel "$(nproc)"
+
+      - name: Package tested native outputs
+        env:
+          BUILD_TYPE: ${{ steps.profile.outputs.build_type }}
+          COMPILER: ${{ steps.profile.outputs.compiler }}
+          SANITIZER: ${{ steps.profile.outputs.sanitizer }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/package-root" "$RUNNER_TEMP/dist"
+          mkdir -p "$RUNNER_TEMP/package-root/bin" "$RUNNER_TEMP/dist"
+
+          found=0
+          while IFS= read -r -d '' binary; do
+            cp -- "$binary" "$RUNNER_TEMP/package-root/bin/$(basename "$binary")"
+            found=1
+          done < <(find "$SOURCE_DIR/build" -type f -perm -111 \
+            -not -path "$SOURCE_DIR/build/CMakeFiles/*" -print0)
+          if [[ "$found" -ne 1 ]]; then
+            echo 'No native executable was produced by CMake' >&2
+            exit 1
+          fi
+
+          compiler_version="$(${{ steps.profile.outputs.cxx_compiler }} --version | sed -n '1p')"
+          cmake_version="$(cmake --version | sed -n '1p')"
+          manifest="$RUNNER_TEMP/dist/build-manifest.json"
+          SOURCE_REF="$SOURCE_REF" SOURCE_COMMIT="$SOURCE_COMMIT" \
+          BUILD_TYPE="$BUILD_TYPE" COMPILER="$COMPILER" SANITIZER="$SANITIZER" \
+          COMPILER_VERSION="$compiler_version" CMAKE_VERSION="$cmake_version" \
+          MANIFEST="$manifest" python3 -I - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = {
+              "schema_version": 1,
+              "project": "userbot_news",
+              "source_repository": "Omni16/source-userbot-news",
+              "source_ref": os.environ["SOURCE_REF"],
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "compiler": os.environ["COMPILER"],
+              "compiler_version": os.environ["COMPILER_VERSION"],
+              "build_type": os.environ["BUILD_TYPE"],
+              "sanitizer": os.environ["SANITIZER"],
+              "cmake_version": os.environ["CMAKE_VERSION"],
+              "runner": os.environ.get("RUNNER_OS", "unknown"),
+              "workflow": os.environ.get("GITHUB_WORKFLOW", "unknown"),
+              "run_id": os.environ.get("GITHUB_RUN_ID", "unknown"),
+              "native_binaries": sorted(
+                  path.name for path in Path(os.environ["RUNNER_TEMP"], "package-root", "bin").iterdir()
+              ),
+              "archive": "native-userbot.tar.gz",
+          }
+          Path(os.environ["MANIFEST"]).write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+          tar -C "$RUNNER_TEMP/package-root" -czf \
+            "$RUNNER_TEMP/dist/native-userbot.tar.gz" .
+          sha256sum "$RUNNER_TEMP/dist/native-userbot.tar.gz" \
+            > "$RUNNER_TEMP/dist/native-userbot.sha256"
+          sha256sum --check "$RUNNER_TEMP/dist/native-userbot.sha256"
+
+      - name: Upload tested artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-userbot-${{ steps.profile.outputs.compiler }}-${{ steps.profile.outputs.sanitizer }}-${{ steps.profile.outputs.build_type }}
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Create release from tested artifact
+        if: inputs.create_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ inputs.source_ref }}
+          files: ${{ runner.temp }}/dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
