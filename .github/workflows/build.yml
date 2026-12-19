@@ -258,9 +258,11 @@ jobs:
 
           tar -C "$RUNNER_TEMP/package-root" -czf \
             "$RUNNER_TEMP/dist/native-userbot.tar.gz" .
-          sha256sum "$RUNNER_TEMP/dist/native-userbot.tar.gz" \
-            > "$RUNNER_TEMP/dist/native-userbot.sha256"
-          sha256sum --check "$RUNNER_TEMP/dist/native-userbot.sha256"
+          (
+            cd "$RUNNER_TEMP/dist"
+            sha256sum native-userbot.tar.gz > native-userbot.sha256
+            sha256sum --check native-userbot.sha256
+          )
 
       - name: Upload tested artifact
         uses: actions/upload-artifact@v4
