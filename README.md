@@ -8,8 +8,8 @@ The workflow follows the RYU builder layout:
 2. It authenticates with `PRIVATE_REPO_KEY`.
 3. It clones the selected ref from the private source repository.
 4. It configures and builds with CMake/Ninja.
-5. It runs CTest on the same GitHub Actions runner.
-6. It packages only the tested native outputs and publishes a checksum.
+5. It builds and runs CTest independently on `ubuntu-latest` (x86_64) and `ubuntu-24.04-arm` (arm64).
+6. It packages each architecture's tested native outputs separately and publishes a checksum.
 
 ## Required repository secret
 
@@ -34,4 +34,4 @@ Open **Actions → Native Userbot Builder → Run workflow**, then select:
 - `create_release`: whether to create a release in this public builder repository;
 - `release_tag`: tag used when a release is requested.
 
-The release and artifact contain the tested native binaries, `build-manifest.json`, and a SHA-256 checksum.
+Each architecture-specific artifact contains the tested native binaries, `build-manifest.json`, and a SHA-256 checksum. Artifact names include `x86_64` or `arm64`; the manifest records both the architecture and runner label.

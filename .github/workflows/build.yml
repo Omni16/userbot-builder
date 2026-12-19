@@ -57,9 +57,17 @@ env:
 
 jobs:
   build:
-    name: Build and test private userbot source
-    runs-on: ubuntu-24.04
+    name: Build and test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     steps:
       - name: Checkout public builder
         uses: actions/checkout@v4
@@ -216,6 +224,7 @@ jobs:
           SOURCE_REF="$SOURCE_REF" SOURCE_COMMIT="$SOURCE_COMMIT" \
           BUILD_TYPE="$BUILD_TYPE" COMPILER="$COMPILER" SANITIZER="$SANITIZER" \
           COMPILER_VERSION="$compiler_version" CMAKE_VERSION="$cmake_version" \
+          TARGET_ARCH="${{ matrix.arch }}" RUNNER_LABEL="${{ matrix.runner }}" \
           MANIFEST="$manifest" python3 -I - <<'PY'
           import json
           import os
@@ -232,7 +241,9 @@ jobs:
               "build_type": os.environ["BUILD_TYPE"],
               "sanitizer": os.environ["SANITIZER"],
               "cmake_version": os.environ["CMAKE_VERSION"],
+              "architecture": os.environ["TARGET_ARCH"],
               "runner": os.environ.get("RUNNER_OS", "unknown"),
+              "runner_label": os.environ["RUNNER_LABEL"],
               "workflow": os.environ.get("GITHUB_WORKFLOW", "unknown"),
               "run_id": os.environ.get("GITHUB_RUN_ID", "unknown"),
               "native_binaries": sorted(
@@ -254,7 +265,7 @@ jobs:
       - name: Upload tested artifact
         uses: actions/upload-artifact@v4
         with:
-          name: native-userbot-${{ steps.profile.outputs.compiler }}-${{ steps.profile.outputs.sanitizer }}-${{ steps.profile.outputs.build_type }}
+          name: native-userbot-${{ matrix.arch }}-${{ steps.profile.outputs.compiler }}-${{ steps.profile.outputs.sanitizer }}-${{ steps.profile.outputs.build_type }}
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
           retention-days: 14
