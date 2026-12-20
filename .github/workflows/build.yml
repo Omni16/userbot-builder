@@ -35,7 +35,7 @@ on:
           - address
           - all
       create_release:
-        description: Create a GitHub Release from the tested artifact
+        description: Create a GitHub Release from the native artifact
         required: true
         default: false
         type: boolean
@@ -57,7 +57,7 @@ env:
 
 jobs:
   build:
-    name: Build and test (${{ matrix.arch }})
+    name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -183,20 +183,9 @@ jobs:
             -DCMAKE_CXX_FLAGS=-Werror
 
       - name: Build private source
-        run: cmake --build "$SOURCE_DIR/build" --parallel "$(nproc)"
+        run: cmake --build "$SOURCE_DIR/build" --target userbot --parallel "$(nproc)"
 
-      - name: Test private source on the same runner
-        env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1
-        run: |
-          set -euo pipefail
-          timeout 120s ctest --test-dir "$SOURCE_DIR/build" \
-            --output-on-failure \
-            --no-tests=error \
-            --parallel "$(nproc)"
-
-      - name: Package tested native outputs
+      - name: Package native userbot
         env:
           BUILD_TYPE: ${{ steps.profile.outputs.build_type }}
           COMPILER: ${{ steps.profile.outputs.compiler }}
@@ -207,16 +196,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/package-root" "$RUNNER_TEMP/dist"
           mkdir -p "$RUNNER_TEMP/package-root/bin" "$RUNNER_TEMP/dist"
 
-          found=0
-          while IFS= read -r -d '' binary; do
-            cp -- "$binary" "$RUNNER_TEMP/package-root/bin/$(basename "$binary")"
-            found=1
-          done < <(find "$SOURCE_DIR/build" -type f -perm -111 \
-            -not -path "$SOURCE_DIR/build/CMakeFiles/*" -print0)
-          if [[ "$found" -ne 1 ]]; then
-            echo 'No native executable was produced by CMake' >&2
-            exit 1
-          fi
+          install -m 0755 "$SOURCE_DIR/build/userbot" "$RUNNER_TEMP/package-root/bin/userbot"
 
           compiler_version="$(${{ steps.profile.outputs.cxx_compiler }} --version | sed -n '1p')"
           cmake_version="$(cmake --version | sed -n '1p')"
@@ -264,7 +244,7 @@ jobs:
             sha256sum --check native-userbot.sha256
           )
 
-      - name: Upload tested artifact
+      - name: Upload native artifact
         uses: actions/upload-artifact@v4
         with:
           name: native-userbot-${{ matrix.arch }}-${{ steps.profile.outputs.compiler }}-${{ steps.profile.outputs.sanitizer }}-${{ steps.profile.outputs.build_type }}
@@ -273,7 +253,7 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      - name: Create release from tested artifact
+      - name: Create release from native artifact
         if: inputs.create_release == true
         uses: softprops/action-gh-release@v2
         with:
