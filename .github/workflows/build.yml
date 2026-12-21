@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           source_dir="$RUNNER_TEMP/source-userbot-news"
           git clone --depth=1 --branch "$SOURCE_REF" \
-            git@github.com:Omni16/userbot-test1.git "$source_dir"
+            git@github.com:Omni16/source-userbot-news.git "$source_dir"
           printf 'SOURCE_DIR=%s\n' "$source_dir" >> "$GITHUB_ENV"
           printf 'SOURCE_COMMIT=%s\n' "$(git -C "$source_dir" rev-parse HEAD)" >> "$GITHUB_ENV"
           git -C "$source_dir" status --short
@@ -260,7 +260,7 @@ jobs:
           manifest = {
               "schema_version": 1,
               "project": "userbot_news",
-              "source_repository": "Omni16/userbot-test1",
+              "source_repository": "Omni16/source-userbot-news",
               "source_ref": os.environ["SOURCE_REF"],
               "source_commit": os.environ["SOURCE_COMMIT"],
               "compiler": os.environ["COMPILER"],
