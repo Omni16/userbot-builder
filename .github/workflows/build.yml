@@ -101,7 +101,48 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang cmake ninja-build ccache openssh-client
+            build-essential clang cmake ninja-build ccache openssh-client \
+            gperf mold zlib1g-dev libssl-dev libmariadb-dev pkg-config \
+            ca-certificates binutils libsqlite3-dev libcurl4-openssl-dev \
+            libwebp-dev libavformat-dev libavcodec-dev libswresample-dev \
+            libavutil-dev
+
+      - name: Restore QuickJS-ng
+        id: quickjs-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/quickjs
+          key: quickjs-ng-${{ runner.arch }}-ubuntu2404-v1
+
+      - name: Build QuickJS-ng on cache miss
+        if: steps.quickjs-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/quickjs-ng/quickjs.git "$RUNNER_TEMP/quickjs"
+          cmake -S "$RUNNER_TEMP/quickjs" -B "$RUNNER_TEMP/quickjs/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/quickjs
+          cmake --build "$RUNNER_TEMP/quickjs/build" --parallel "$(nproc)"
+          sudo cmake --install "$RUNNER_TEMP/quickjs/build"
+
+      - name: Restore TDLib 1.8.67
+        id: tdlib-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/tdlib
+          key: tdlib-1.8.67-${{ runner.arch }}-ubuntu2404-d1085f9cebc5a62379991ae1652673954f229c1f-v1
+
+      - name: Build TDLib on cache miss
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/tdlib/td.git "$RUNNER_TEMP/td"
+          git -C "$RUNNER_TEMP/td" checkout d1085f9cebc5a62379991ae1652673954f229c1f
+          cmake -S "$RUNNER_TEMP/td" -B "$RUNNER_TEMP/td/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/tdlib
+          cmake --build "$RUNNER_TEMP/td/build" --parallel "$(nproc)"
+          sudo cmake --install "$RUNNER_TEMP/td/build"
 
       - name: Configure private source access
         env:
@@ -174,9 +215,15 @@ jobs:
           SANITIZER: ${{ steps.profile.outputs.sanitizer }}
         run: |
           set -euo pipefail
+          sudo cp -a /opt/quickjs/lib/. /usr/local/lib/ || true
+          sudo cp -a /opt/tdlib/lib/. /usr/local/lib/ || true
+          sudo ldconfig
           cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" -G Ninja \
             -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
             -DCMAKE_CXX_COMPILER="$CXX_COMPILER" \
+            -DTd_DIR=/opt/tdlib/lib/cmake/Td \
+            -DCMAKE_PREFIX_PATH="/opt/tdlib;/opt/quickjs" \
+            -DCPR_USE_SYSTEM_CURL=ON \
             -DENABLE_SANITIZERS="$ENABLE_SANITIZERS" \
             -DSANITIZER="$SANITIZER" \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
