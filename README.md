@@ -1,6 +1,6 @@
 # Native Userbot Builder
 
-Public GitHub Actions builder for the private `Omni16/source-userbot-news` C/C++ project.
+Public GitHub Actions builder for the private `Omni16/userbot-test1` C/C++ project.
 
 The workflow follows the RYU builder layout:
 
@@ -13,7 +13,7 @@ The workflow follows the RYU builder layout:
 
 ## Required repository secret
 
-Add `PRIVATE_REPO_KEY` to this repository. It must contain the base64-encoded private SSH key whose public key is configured as a read-only deploy key on `Omni16/source-userbot-news`.
+Add `PRIVATE_REPO_KEY` to this repository. It must contain the base64-encoded private SSH key whose public key is configured as a read-only deploy key on `Omni16/userbot-test1`.
 
 Generate the value without putting the key in the repository:
 
