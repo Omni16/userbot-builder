@@ -132,10 +132,21 @@ jobs:
           path: /opt/tdlib
           key: tdlib-1.8.67-${{ runner.arch }}-ubuntu2404-d1085f9cebc5a62379991ae1652673954f229c1f-v1
 
-      - name: Build TDLib on cache miss
-        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+      - name: Validate TDLib cache
+        id: tdlib-validate
         run: |
           set -euo pipefail
+          if [[ -f /opt/tdlib/lib/cmake/Td/TdConfig.cmake ]]; then
+            echo 'valid=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'valid=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build TDLib on cache miss or invalid cache
+        if: steps.tdlib-cache.outputs.cache-hit != 'true' || steps.tdlib-validate.outputs.valid != 'true'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /opt/tdlib
           git clone --filter=blob:none https://github.com/tdlib/td.git "$RUNNER_TEMP/td"
           git -C "$RUNNER_TEMP/td" checkout d1085f9cebc5a62379991ae1652673954f229c1f
           cmake -S "$RUNNER_TEMP/td" -B "$RUNNER_TEMP/td/build" -G Ninja \
