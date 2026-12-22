@@ -259,11 +259,15 @@ jobs:
           install -m 0644 "$SOURCE_DIR/build/_deps/cpr-build/cpr/libcpr.so.1" \
             "$SOURCE_DIR/build/_deps/spdlog-build/libspdlog.so.1.14" \
             "$RUNNER_TEMP/package-root/lib/"
-          for library in libavformat.so.60 libavcodec.so.60 libswresample.so.4 libavutil.so.58; do
+          while IFS= read -r library; do
             source_path="$(ldconfig -p | awk -v library="$library" '$1 == library { print $NF; exit }')"
+            printf 'Bundling %s from %s\n' "$library" "$source_path"
             test -n "$source_path"
             install -m 0644 "$source_path" "$RUNNER_TEMP/package-root/lib/$library"
-          done
+          done < <(
+            readelf -d "$binary" |
+              sed -n 's/.*Shared library: \[\(lib\(avformat\|avcodec\|swresample\|avutil\)\.so[^]]*\)\].*/\1/p'
+          )
           patchelf --set-rpath '$ORIGIN/../lib' "$binary"
           LD_LIBRARY_PATH="$RUNNER_TEMP/package-root/lib" ldd "$binary" | tee "$RUNNER_TEMP/ldd.txt"
           ! grep -q 'not found' "$RUNNER_TEMP/ldd.txt"
