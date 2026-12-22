@@ -103,7 +103,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential clang cmake ninja-build ccache openssh-client \
             gperf mold zlib1g-dev libssl-dev libmariadb-dev pkg-config \
-            ca-certificates binutils libsqlite3-dev libcurl4-openssl-dev \
+            ca-certificates binutils patchelf libsqlite3-dev libcurl4-openssl-dev \
             libwebp-dev libavformat-dev libavcodec-dev libswresample-dev \
             libavutil-dev
 
@@ -252,9 +252,21 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/package-root" "$RUNNER_TEMP/dist"
-          mkdir -p "$RUNNER_TEMP/package-root/bin" "$RUNNER_TEMP/dist"
+          mkdir -p "$RUNNER_TEMP/package-root/bin" "$RUNNER_TEMP/package-root/lib" "$RUNNER_TEMP/dist"
 
-          install -m 0755 "$SOURCE_DIR/build/userbot" "$RUNNER_TEMP/package-root/bin/userbot"
+          binary="$RUNNER_TEMP/package-root/bin/userbot"
+          install -m 0755 "$SOURCE_DIR/build/userbot" "$binary"
+          install -m 0644 "$SOURCE_DIR/build/_deps/cpr-build/cpr/libcpr.so.1" \
+            "$SOURCE_DIR/build/_deps/spdlog-build/libspdlog.so.1.14" \
+            "$RUNNER_TEMP/package-root/lib/"
+          for library in libavformat.so.60 libavcodec.so.60 libswresample.so.4 libavutil.so.58; do
+            source_path="$(ldconfig -p | awk -v library="$library" '$1 == library { print $NF; exit }')"
+            test -n "$source_path"
+            install -m 0644 "$source_path" "$RUNNER_TEMP/package-root/lib/$library"
+          done
+          patchelf --set-rpath '$ORIGIN/../lib' "$binary"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/package-root/lib" ldd "$binary" | tee "$RUNNER_TEMP/ldd.txt"
+          ! grep -q 'not found' "$RUNNER_TEMP/ldd.txt"
 
           compiler_version="$(${{ steps.profile.outputs.cxx_compiler }} --version | sed -n '1p')"
           cmake_version="$(cmake --version | sed -n '1p')"
