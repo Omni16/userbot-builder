@@ -255,21 +255,34 @@ jobs:
           mkdir -p "$RUNNER_TEMP/package-root/bin" "$RUNNER_TEMP/package-root/lib" "$RUNNER_TEMP/dist"
 
           binary="$RUNNER_TEMP/package-root/bin/userbot"
+          library_dir="$RUNNER_TEMP/package-root/lib"
           install -m 0755 "$SOURCE_DIR/build/userbot" "$binary"
-          install -m 0644 "$SOURCE_DIR/build/_deps/cpr-build/cpr/libcpr.so.1" \
-            "$SOURCE_DIR/build/_deps/spdlog-build/libspdlog.so.1.14" \
-            "$RUNNER_TEMP/package-root/lib/"
-          while IFS= read -r library; do
-            source_path="$(ldconfig -p | awk -v library="$library" '$1 == library { print $NF; exit }')"
-            printf 'Bundling %s from %s\n' "$library" "$source_path"
-            test -n "$source_path"
-            install -m 0644 "$source_path" "$RUNNER_TEMP/package-root/lib/$library"
-          done < <(
-            readelf -d "$binary" |
-              sed -n 's/.*Shared library: \[\(lib\(avformat\|avcodec\|swresample\|avutil\)\.so[^]]*\)\].*/\1/p'
-          )
+
+          scan_queue=("$binary")
+          for ((index = 0; index < ${#scan_queue[@]}; ++index)); do
+            while IFS= read -r source_path; do
+              library="$(basename "$source_path")"
+              case "$library" in
+                ld-linux-*.so.*|libc.so.*|libdl.so.*|libgcc_s.so.*|libm.so.*|libpthread.so.*|librt.so.*|libstdc++.so.*)
+                  continue
+                  ;;
+              esac
+              destination="$library_dir/$library"
+              if [[ ! -e "$destination" ]]; then
+                printf 'Bundling %s from %s\n' "$library" "$source_path"
+                install -m 0644 "$source_path" "$destination"
+                scan_queue+=("$destination")
+              fi
+            done < <(
+              LD_LIBRARY_PATH="$library_dir" ldd "${scan_queue[index]}" |
+                awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 }'
+            )
+          done
+
           patchelf --set-rpath '$ORIGIN/../lib' "$binary"
-          LD_LIBRARY_PATH="$RUNNER_TEMP/package-root/lib" ldd "$binary" | tee "$RUNNER_TEMP/ldd.txt"
+          find "$library_dir" -type f -print0 |
+            xargs -0 -r -n1 patchelf --set-rpath '$ORIGIN'
+          LD_LIBRARY_PATH="$library_dir" ldd "$binary" | tee "$RUNNER_TEMP/ldd.txt"
           ! grep -q 'not found' "$RUNNER_TEMP/ldd.txt"
 
           compiler_version="$(${{ steps.profile.outputs.cxx_compiler }} --version | sed -n '1p')"
